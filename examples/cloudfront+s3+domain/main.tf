@@ -1,13 +1,23 @@
 #------------------------------------------------------------------------------
 # CloudFront + S3 + Domain
+# -- example.com, with www.example.com redirected to it
 #------------------------------------------------------------------------------
 module "website-static-cloudfront-s3" {
-  source  = "nulllogic/website-static-cloudfront-s3/aws"
+  source = "../../"
+
+  zone_name = "example.com"
+
+  sites = {
+    main = {
+      domain       = "example.com"
+      www_redirect = true
+      txt_records  = ["v=spf1 -all"]
+    }
+  }
 
   providers = {
-    aws.main = aws.main
+    aws.main         = aws.main
     aws.acm_provider = aws.acm_provider
-    random = random
   }
 
   tags = {
@@ -16,3 +26,6 @@ module "website-static-cloudfront-s3" {
   }
 }
 
+output "cloudfront_ids" {
+  value = module.website-static-cloudfront-s3.cloudfront_ids
+}

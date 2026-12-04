@@ -1,0 +1,37 @@
+function handler(event) {
+    var request = event.request;
+    var uri = request.uri;
+%{ if www_redirect ~}
+    var host = request.headers.host ? request.headers.host.value : '';
+
+    if (host.startsWith('www.')) {
+        var qs = Object.keys(request.querystring).map(function (k) {
+            var v = request.querystring[k];
+            return v.multiValue
+                ? v.multiValue.map(function (m) { return k + '=' + m.value; }).join('&')
+                : (v.value === '' ? k : k + '=' + v.value);
+        }).join('&');
+
+        return {
+            statusCode: 301,
+            statusDescription: 'Moved Permanently',
+            headers: {
+                'location': { 'value': 'https://' + host.substring(4) + uri + (qs ? '?' + qs : '') }
+            }
+        };
+    }
+%{ endif ~}
+%{ if index_rewrite ~}
+
+    // Directory request: "/blog/" => "/blog/index.html"
+    if (uri.endsWith('/')) {
+        request.uri += 'index.html';
+    }
+    // No file extension in the last segment: "/blog" => "/blog/index.html"
+    else if (!uri.split('/').pop().includes('.')) {
+        request.uri += '/index.html';
+    }
+%{ endif ~}
+
+    return request;
+}

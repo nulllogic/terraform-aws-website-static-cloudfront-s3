@@ -1,86 +1,92 @@
 #------------------------------------------------------------------------------
-# CloudFront configuration
+# CloudFront configuration (one distribution per site)
 #------------------------------------------------------------------------------
 
-// Amazon CloudFront OAI (origin access identity)
-// -- Not using, due AWS recommends to use OAC
+// CloudFront OAC (origin access control)
+// -- AWS recommends OAC over the legacy OAI
 // -- https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html
+resource "aws_cloudfront_origin_access_control" "this" {
+  for_each = local.sites
+  provider = aws.main
 
-// CloudFront OAC (origin access control) 
-// -- Manages an AWS CloudFront Origin Access Control, 
-// -- which is used by CloudFront Distributions with an Amazon S3 bucket as the origin.
-resource "aws_cloudfront_origin_access_control" "oac" {
-  name                              = var.route53.domain != null ? "OAC_${var.route53.domain}" : "OAC_${random_string.oac.id}"
+  name                              = each.value.oac_name
   description                       = "CloudFront Origin Access Control"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
 }
 
-// Amazon CloudFront configuration
-resource "aws_cloudfront_distribution" "cloudfront" {
+resource "aws_cloudfront_distribution" "this" {
+  for_each = local.sites
   provider = aws.main
 
   enabled             = true
   is_ipv6_enabled     = true
-  default_root_object = var.cloudfront.root.default_object
-  aliases             = var.route53.domain != null ? [var.route53.domain, "www.${var.route53.domain}"] : []
-  http_version        = "http2and3" # to support both HTTP/2 and HTTP/3"
+  default_root_object = each.value.cloudfront.default_root_object
+  aliases             = local.has_certificate ? each.value.hostnames : []
+  http_version        = each.value.cloudfront.http_version
+  price_class         = each.value.cloudfront.price_class
 
   origin {
-    domain_name              = aws_s3_bucket.main.bucket_regional_domain_name
-    origin_id                = aws_s3_bucket.main.bucket
-    origin_access_control_id = aws_cloudfront_origin_access_control.oac.id
+    domain_name              = aws_s3_bucket.this[each.key].bucket_regional_domain_name
+    origin_id                = aws_s3_bucket.this[each.key].bucket
+    origin_access_control_id = aws_cloudfront_origin_access_control.this[each.key].id
 
-    origin_shield {
-      enabled              = true
-      origin_shield_region = "eu-west-1"
+    dynamic "origin_shield" {
+      for_each = each.value.cloudfront.origin_shield.enabled ? [each.value.cloudfront.origin_shield] : []
+      content {
+        enabled              = true
+        origin_shield_region = origin_shield.value.region
+      }
     }
   }
 
-  price_class = var.cloudfront.root.price_class
+  dynamic "ordered_cache_behavior" {
+    for_each = each.value.cloudfront.assets_cache.path_patterns
+    content {
+      target_origin_id = aws_s3_bucket.this[each.key].bucket
+      path_pattern     = ordered_cache_behavior.value
 
-  ordered_cache_behavior {
-    target_origin_id = aws_s3_bucket.main.id
-    path_pattern     = "/_astro/*"
+      allowed_methods = ["GET", "HEAD"]
+      cached_methods  = ["GET", "HEAD"]
 
-    allowed_methods = ["GET", "HEAD"]
-    cached_methods  = ["GET", "HEAD"]
-
-    cache_policy_id        = aws_cloudfront_cache_policy.astro_cache_policy.id
-    viewer_protocol_policy = "redirect-to-https"
-    compress               = true
+      cache_policy_id            = aws_cloudfront_cache_policy.assets[each.key].id
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.security[each.key].id
+      viewer_protocol_policy     = "redirect-to-https"
+      compress                   = true
+    }
   }
 
   default_cache_behavior {
-    target_origin_id = aws_s3_bucket.main.id
-    cache_policy_id  = aws_cloudfront_cache_policy.default_caching.id
+    target_origin_id = aws_s3_bucket.this[each.key].bucket
+    cache_policy_id  = aws_cloudfront_cache_policy.default[each.key].id
 
-    // Add additional security policy rules
-    response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security[each.key].id
 
     allowed_methods = ["GET", "HEAD"]
     cached_methods  = ["GET", "HEAD"]
+    compress        = true
 
-    compress = true
-
-    function_association {
-      event_type   = "viewer-request"
-      function_arn = aws_cloudfront_function.request_handler.arn
+    dynamic "function_association" {
+      for_each = each.value.needs_function ? [aws_cloudfront_function.request_handler[each.key].arn] : []
+      content {
+        event_type   = "viewer-request"
+        function_arn = function_association.value
+      }
     }
 
     viewer_protocol_policy = "redirect-to-https"
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = var.route53.domain != null ? null : true
-    acm_certificate_arn            = var.route53.domain != null ? aws_acm_certificate.cert[0].arn : null
-    ssl_support_method             = "sni-only"
+    cloudfront_default_certificate = !local.has_certificate
+    acm_certificate_arn            = local.certificate_arn
+    ssl_support_method             = local.has_certificate ? "sni-only" : null
     minimum_protocol_version       = "TLSv1.2_2021"
   }
 
   dynamic "custom_error_response" {
-    for_each = var.custom_error_responses
+    for_each = each.value.cloudfront.custom_error_responses
     content {
       error_code            = custom_error_response.value.error_code
       response_page_path    = custom_error_response.value.response_page_path
@@ -95,31 +101,42 @@ resource "aws_cloudfront_distribution" "cloudfront" {
     }
   }
 
-  tags = var.tags
+  tags = each.value.tags
+
+  lifecycle {
+    precondition {
+      condition     = each.value.domain == null || local.zone_enabled
+      error_message = "Site \"${each.key}\" has a domain, so var.zone_name must be set."
+    }
+    precondition {
+      condition = !local.zone_enabled || alltrue([
+        for h in each.value.hostnames : h == var.zone_name || endswith(h, ".${var.zone_name}")
+      ])
+      error_message = "Every hostname of site \"${each.key}\" must be inside zone ${coalesce(var.zone_name, "-")}."
+    }
+  }
 }
 
-
-// CloudFront Astro caching policy
+// Cache policy for fingerprinted build assets
 //
-resource "aws_cloudfront_cache_policy" "astro_cache_policy" {
-  name    = var.route53.domain != null ? "cache_images_policy_${replace(var.route53.domain, ".", "_")}" : "cache_images_policy_${random_string.cache_images_policy.id}"
-  comment = "Caching policy for files in _astro directory"
+resource "aws_cloudfront_cache_policy" "assets" {
+  for_each = { for k, s in local.sites : k => s if s.has_assets_cache }
+  provider = aws.main
 
-  min_ttl     = 3600  // 1 hour
-  max_ttl     = 86400 // 24 hours
-  default_ttl = 3600
+  name    = "cache_images_policy_${each.value.name_base}"
+  comment = "Caching policy for build assets"
+
+  min_ttl     = each.value.cloudfront.assets_cache.min_ttl
+  default_ttl = each.value.cloudfront.assets_cache.default_ttl
+  max_ttl     = each.value.cloudfront.assets_cache.max_ttl
 
   parameters_in_cache_key_and_forwarded_to_origin {
-
     cookies_config {
       cookie_behavior = "none"
     }
 
     headers_config {
-      header_behavior = "whitelist"
-      headers {
-        items = concat(["X-Powered-By", "Cache-Control"])
-      }
+      header_behavior = "none"
     }
 
     query_strings_config {
@@ -129,28 +146,28 @@ resource "aws_cloudfront_cache_policy" "astro_cache_policy" {
     enable_accept_encoding_gzip   = true
     enable_accept_encoding_brotli = true
   }
+
 }
 
-// CloudFront caching policy
+// Cache policy for everything else
 //
-resource "aws_cloudfront_cache_policy" "default_caching" {
-  name    = var.route53.domain != null ? "cache_policy_${replace(var.route53.domain, ".", "_")}" : "cache_policy_${random_string.cache_policy.id}"
+resource "aws_cloudfront_cache_policy" "default" {
+  for_each = local.sites
+  provider = aws.main
 
-  min_ttl     = 3600  // 1 hour
-  max_ttl     = 86400 // 24 hours
-  default_ttl = 3600
+  name = "cache_policy_${each.value.name_base}"
+
+  min_ttl     = each.value.cloudfront.cache.min_ttl
+  default_ttl = each.value.cloudfront.cache.default_ttl
+  max_ttl     = each.value.cloudfront.cache.max_ttl
 
   parameters_in_cache_key_and_forwarded_to_origin {
-
     cookies_config {
       cookie_behavior = "none"
     }
 
     headers_config {
-      header_behavior = "whitelist"
-      headers {
-        items = concat(["X-Powered-By", "Cache-Control"])
-      }
+      header_behavior = "none"
     }
 
     query_strings_config {
@@ -160,62 +177,44 @@ resource "aws_cloudfront_cache_policy" "default_caching" {
     enable_accept_encoding_gzip   = true
     enable_accept_encoding_brotli = true
   }
+
 }
 
-// CloudFront function to handle requests
+// Viewer-request function: www => apex redirect and index.html rewriting
 //
 resource "aws_cloudfront_function" "request_handler" {
-  name    = var.route53.domain != null ? "RH_${replace(var.route53.domain, ".", "_")}" : "RH_${random_string.cloudfront_rhf_name.id}"
+  for_each = { for k, s in local.sites : k => s if s.needs_function }
+  provider = aws.main
+
+  name    = "RH_${each.value.name_base}"
   runtime = "cloudfront-js-2.0"
   comment = "AWS CloudFront edge function requests handler"
   publish = true
 
-  code = <<EOF
-    function handler(event) {
-        var request = event.request;
-        var uri = request.uri;
-        var host = event.request.headers.host.value;
+  code = templatefile("${path.module}/templates/request-handler.js.tftpl", {
+    www_redirect  = each.value.www_redirect
+    index_rewrite = each.value.cloudfront.index_rewrite
+  })
 
-        if (host.startsWith('www.')) {
-            var newHost = host.replace('www.', '');
-            return {
-                statusCode: 301,
-                statusDescription: 'Moved Permanently',
-                headers: {
-                    'location': { 'value': 'https://' + newHost + event.request.uri }
-                }
-            };
-        }
-        
-        // Check whether the URI is missing a file name.
-        if (uri.endsWith('/')) {
-            request.uri += 'index.html';
-        }
-
-        // Check whether the URI is missing a file extension.
-        else if (!uri.includes('.')) {
-            request.uri += '/index.html';
-        }
-
-        return request;
-    }
-  EOF
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
-// CloudFront security headers
+// Security response headers
 //
-
 resource "aws_cloudfront_response_headers_policy" "security" {
+  for_each = local.sites
+  provider = aws.main
 
-  name    = var.route53.domain != null ? "RHP_${replace(var.route53.domain, ".", "_")}" : "RHP_${random_string.cloudfront_rhp_name.id}"
+  name    = "RHP_${each.value.name_base}"
   comment = "CloudFront Security Headers Policy configuration"
 
   custom_headers_config {
-
     items {
       header   = "permissions-policy"
       override = true
-      value    = "geolocation=()"
+      value    = each.value.headers.permissions_policy
     }
 
     items {
@@ -226,91 +225,85 @@ resource "aws_cloudfront_response_headers_policy" "security" {
 
     items {
       header   = "X-Powered-By"
-      value    = "Passion & Agression"
       override = true
+      value    = "Passion & Agression"
+    }
+
+    dynamic "items" {
+      for_each = each.value.headers.custom
+      content {
+        header   = items.key
+        value    = items.value
+        override = true
+      }
+    }
+  }
+
+  dynamic "cors_config" {
+    for_each = each.value.cors != null ? [each.value.cors] : []
+    content {
+      access_control_allow_credentials = false
+      origin_override                  = true
+      access_control_max_age_sec       = cors_config.value.max_age_sec
+
+      access_control_allow_origins {
+        items = each.value.cors_origins
+      }
+
+      access_control_allow_methods {
+        items = cors_config.value.allowed_methods
+      }
+
+      access_control_allow_headers {
+        items = cors_config.value.allowed_headers
+      }
+
+      dynamic "access_control_expose_headers" {
+        for_each = length(cors_config.value.expose_headers) > 0 ? [cors_config.value.expose_headers] : []
+        content {
+          items = access_control_expose_headers.value
+        }
+      }
     }
   }
 
   security_headers_config {
-
     content_type_options {
       override = true
     }
 
     frame_options {
-      frame_option = "DENY"
-      override = true
+      frame_option = each.value.headers.frame_option
+      override     = true
     }
 
     xss_protection {
       mode_block = true
       protection = true
-      override = true
+      override   = true
     }
 
     strict_transport_security {
-      access_control_max_age_sec = "63072000"
-      include_subdomains = true
-      preload = true
-      override = true
+      access_control_max_age_sec = each.value.headers.hsts.max_age_sec
+      include_subdomains         = each.value.headers.hsts.include_subdomains
+      preload                    = each.value.headers.hsts.preload
+      override                   = true
     }
 
     content_security_policy {
-      content_security_policy = var.cloudfront.content_security_policy
-      override = true
+      content_security_policy = each.value.headers.content_security_policy
+      override                = true
     }
 
     referrer_policy {
-      referrer_policy = "strict-origin-when-cross-origin"
-      override = true
+      referrer_policy = each.value.headers.referrer_policy
+      override        = true
     }
-
-
   }
 
   server_timing_headers_config {
-    enabled       = true
-    sampling_rate = 50
+    enabled       = each.value.headers.server_timing_sampling_rate > 0
+    sampling_rate = each.value.headers.server_timing_sampling_rate
   }
-}
 
-// Random name generator for cache policy bucket policy
-//
-resource "random_string" "cache_policy" {
-  length  = 6
-  special = false
-  numeric = true
 }
-
-// Random name generator for cache policy images bucket policy
-//
-resource "random_string" "cache_images_policy" {
-  length  = 6
-  special = false
-  numeric = true
-}
-
-// Random name generator for OAC bucket policy
-//
-resource "random_string" "oac" {
-  length  = 6
-  special = false
-  numeric = true
-}
-
-// Random name generator for (RHF) response headers function policy
-//
-resource "random_string" "cloudfront_rhf_name" {
-  length  = 8
-  special = false
-  numeric = true
-}
-
-// Random name generator for (RHP) response headers policy
-//
-resource "random_string" "cloudfront_rhp_name" {
-  length  = 8
-  special = false
-  numeric = true
-}
-

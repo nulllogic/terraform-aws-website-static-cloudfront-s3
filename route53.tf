@@ -3,44 +3,62 @@
 #------------------------------------------------------------------------------
 
 data "aws_route53_zone" "zone" {
-  count        = var.route53.domain != null ? 1 : 0
+  count        = local.zone_enabled ? 1 : 0
   provider     = aws.main
-  name         = var.route53.domain
+  name         = var.zone_name
   private_zone = false
 }
 
-resource "aws_route53_record" "website" {
-  count = var.route53.domain != null ? 1 : 0
+resource "aws_route53_record" "a" {
+  for_each = local.alias_records
+  provider = aws.main
 
-  zone_id = data.aws_route53_zone.zone[0].id
-  name    = var.route53.domain
+  zone_id = data.aws_route53_zone.zone[0].zone_id
+  name    = each.value.name
   type    = "A"
 
   alias {
-    name                   = aws_cloudfront_distribution.cloudfront.domain_name
-    zone_id                = aws_cloudfront_distribution.cloudfront.hosted_zone_id
+    name                   = aws_cloudfront_distribution.this[each.value.site].domain_name
+    zone_id                = aws_cloudfront_distribution.this[each.value.site].hosted_zone_id
+    evaluate_target_health = true
+  }
+}
+
+resource "aws_route53_record" "aaaa" {
+  for_each = local.alias_records
+  provider = aws.main
+
+  zone_id = data.aws_route53_zone.zone[0].zone_id
+  name    = each.value.name
+  type    = "AAAA"
+
+  alias {
+    name                   = aws_cloudfront_distribution.this[each.value.site].domain_name
+    zone_id                = aws_cloudfront_distribution.this[each.value.site].hosted_zone_id
     evaluate_target_health = true
   }
 }
 
 resource "aws_route53_record" "www" {
-  count = var.route53.domain != null ? 1 : 0
+  for_each = { for k, s in local.sites_with_domain : k => s if s.www_redirect }
+  provider = aws.main
 
-  zone_id = data.aws_route53_zone.zone[0].id
-  name    = "www.${var.route53.domain}"
+  zone_id = data.aws_route53_zone.zone[0].zone_id
+  name    = "www.${each.value.domain}"
   type    = "CNAME"
-  ttl     = "300"
+  ttl     = 300
 
-  records = [var.route53.domain]
+  records = [each.value.domain]
 }
 
-resource "aws_route53_record" "txt_record_multiple" {
-  count = var.route53.txt_record_multiple != null ? 1 : 0
+resource "aws_route53_record" "txt" {
+  for_each = { for k, s in local.sites_with_domain : k => s if length(s.txt_records) > 0 }
+  provider = aws.main
 
-  name    = var.route53.domain
-  zone_id = data.aws_route53_zone.zone[0].id
+  zone_id = data.aws_route53_zone.zone[0].zone_id
+  name    = each.value.domain
   type    = "TXT"
-  ttl     = "300"
+  ttl     = 300
 
-  records = var.route53.txt_record_multiple
+  records = each.value.txt_records
 }
