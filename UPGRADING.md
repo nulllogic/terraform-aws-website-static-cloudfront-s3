@@ -86,8 +86,21 @@ terraform state mv 'module.website.aws_cloudfront_distribution.this["main"]' 'mo
   dot in a *directory* name (`/v1.2/guide`) are now rewritten to `index.html` too.
 - **Asset paths** (`/_astro/*`) now also get the security headers.
 - **Bucket**: `force_destroy` now defaults to `false`.
-- **Origin Shield**: off by default (0.x always enabled it). The plan removes it from the
-  distribution in place. To keep it: `cloudfront.origin_shield = { enabled = true }`.
+- **Origin Shield**: off by default (0.x always enabled it). To keep it:
+  `cloudfront.origin_shield = { enabled = true }`. The plan shows it being removed, but
+  CloudFront keeps it on, and keeps billing for it. Turn it off once, after the apply, in
+  the console (distribution → Origins → Edit → Origin Shield: No) or with the AWS CLI:
+
+  ```sh
+  ID=E123EXAMPLE   # see the module's cloudfront_ids output
+  aws cloudfront get-distribution-config --id $ID > dist.json
+  jq '.DistributionConfig | .Origins.Items[].OriginShield = {Enabled: false}' dist.json > config.json
+  aws cloudfront update-distribution --id $ID --distribution-config file://config.json \
+    --if-match "$(jq -r .ETag dist.json)"
+  ```
+
+  Check with `aws cloudfront get-distribution-config --id $ID --query
+  'DistributionConfig.Origins.Items[].OriginShield'`. The next plan is then clean.
 - **DNS**: new `AAAA` alias records (distributions were already IPv6-enabled).
 - **Placeholder `index.html`**: 0.x uploaded it by default. 1.0 *forgets* it (a `removed`
   block with `destroy = false`), so your real `index.html` stays in the bucket.

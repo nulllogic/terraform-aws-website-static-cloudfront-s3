@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2]
+
+### Fixed
+
+- 1.1.1 always sent a disabled `origin_shield` block, which the AWS provider does not keep
+  in state, so every plan showed changes. The block is again sent only when enabled.
+  CloudFront does not turn off Origin Shield on its own when the block is left out:
+  UPGRADING.md shows how to turn it off once.
+
 ## [1.1.1]
 
 ### Fixed
@@ -90,7 +99,8 @@ Breaking release: one module call now manages many sites. See [UPGRADING.md](UPG
 - Readme
 - Changelog
 
-[unreleased]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.1...HEAD
+[unreleased]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v0.6.39...v1.0.0

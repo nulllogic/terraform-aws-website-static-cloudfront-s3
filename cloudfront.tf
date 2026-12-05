@@ -32,11 +32,15 @@ resource "aws_cloudfront_distribution" "this" {
     origin_id                = aws_s3_bucket.this[each.key].bucket
     origin_access_control_id = aws_cloudfront_origin_access_control.this[each.key].id
 
-    // Always sent: leaving the block out does not turn Origin Shield off
-    // on a distribution that already has it.
-    origin_shield {
-      enabled              = each.value.cloudfront.origin_shield.enabled
-      origin_shield_region = each.value.cloudfront.origin_shield.region
+    // Only sent when enabled: the provider does not keep a disabled block in
+    // state, so sending one gives a diff on every plan. Leaving it out does not
+    // turn off Origin Shield that is already on: see UPGRADING.md.
+    dynamic "origin_shield" {
+      for_each = each.value.cloudfront.origin_shield.enabled ? [each.value.cloudfront.origin_shield] : []
+      content {
+        enabled              = true
+        origin_shield_region = origin_shield.value.region
+      }
     }
   }
 
