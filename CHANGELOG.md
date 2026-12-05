@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1]
+
+### Fixed
+
+- Origin Shield is now really turned off when `origin_shield.enabled = false`. Before,
+  the block was left out, which kept Origin Shield on for distributions that had it.
+- Removing a cache policy no longer fails with `CachePolicyInUse`: cache policies use
+  `create_before_destroy`, so distributions switch policies before the old one is deleted.
+
 ## [1.1.0]
 
 ### Added
@@ -81,7 +90,8 @@ Breaking release: one module call now manages many sites. See [UPGRADING.md](UPG
 - Readme
 - Changelog
 
-[unreleased]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.0...HEAD
+[unreleased]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v0.6.39...v1.0.0
 [0.0.67]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v0.0.66...v0.0.67

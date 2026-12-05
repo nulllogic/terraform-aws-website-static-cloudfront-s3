@@ -32,12 +32,11 @@ resource "aws_cloudfront_distribution" "this" {
     origin_id                = aws_s3_bucket.this[each.key].bucket
     origin_access_control_id = aws_cloudfront_origin_access_control.this[each.key].id
 
-    dynamic "origin_shield" {
-      for_each = each.value.cloudfront.origin_shield.enabled ? [each.value.cloudfront.origin_shield] : []
-      content {
-        enabled              = true
-        origin_shield_region = origin_shield.value.region
-      }
+    // Always sent: leaving the block out does not turn Origin Shield off
+    // on a distribution that already has it.
+    origin_shield {
+      enabled              = each.value.cloudfront.origin_shield.enabled
+      origin_shield_region = each.value.cloudfront.origin_shield.region
     }
   }
 
@@ -186,6 +185,12 @@ resource "aws_cloudfront_cache_policy" "shared" {
     enable_accept_encoding_gzip   = true
     enable_accept_encoding_brotli = true
   }
+
+  // A distribution must drop a policy before the policy can be deleted:
+  // this makes Terraform update distributions first, then delete.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 // AWS managed cache policies referenced as "Managed-*"
@@ -227,6 +232,12 @@ resource "aws_cloudfront_cache_policy" "assets" {
     enable_accept_encoding_brotli = true
   }
 
+  // A distribution must drop a policy before the policy can be deleted:
+  // this makes Terraform update distributions first, then delete.
+  lifecycle {
+    create_before_destroy = true
+  }
+
 }
 
 // Cache policy for everything else
@@ -256,6 +267,12 @@ resource "aws_cloudfront_cache_policy" "default" {
 
     enable_accept_encoding_gzip   = true
     enable_accept_encoding_brotli = true
+  }
+
+  // A distribution must drop a policy before the policy can be deleted:
+  // this makes Terraform update distributions first, then delete.
+  lifecycle {
+    create_before_destroy = true
   }
 
 }
