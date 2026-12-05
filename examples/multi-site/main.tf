@@ -18,6 +18,14 @@ module "website-static-cloudfront-s3" {
         bucket = "example.com"
       }
 
+      cloudfront = {
+        default_cache_policy = "html"
+        cache_rules = [
+          { path_pattern = "/_astro/*", cache_policy = "astro-assets" },
+        ]
+        assets_cache = { path_patterns = [] }
+      }
+
       headers = {
         content_security_policy = "default-src 'self'; img-src * data:; frame-ancestors 'none'; object-src 'none'"
       }

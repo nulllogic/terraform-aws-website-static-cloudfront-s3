@@ -28,6 +28,11 @@ output "bucket_names" {
   value       = { for k, b in aws_s3_bucket.this : k => b.bucket }
 }
 
+output "cache_policy_ids" {
+  description = "Shared and managed cache policies in use: { <name> = <policy id> }."
+  value       = local.cache_policy_ids
+}
+
 output "certificate_arn" {
   description = "ARN of the ACM certificate attached to the distributions (null without a zone)."
   value       = local.certificate_arn

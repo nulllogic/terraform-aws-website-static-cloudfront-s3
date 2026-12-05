@@ -21,6 +21,34 @@ variable "certificate_arn" {
   default     = null
 }
 
+variable "cache_policies" {
+  description = <<-EOT
+    Extra shared CloudFront cache policies, referenced by name from a site's
+    `cloudfront.cache_rules` and `cloudfront.default_cache_policy`. A policy is
+    created once per module call (named "<zone>_<name>") and only if some site uses it,
+    so several sites share it instead of each using up the account quota (20 by default).
+
+    Built-in, overridable here:
+      "astro-assets"  hashed build files (/_astro/*): 1 year
+      "html"          pages and other files: 1 day at the edge (invalidate on deploy)
+
+    "Managed-*" names (e.g. "Managed-CachingOptimized", "Managed-CachingDisabled")
+    refer to AWS managed policies, which don't count towards the quota.
+  EOT
+  type = map(object({
+    comment     = optional(string)
+    min_ttl     = optional(number, 0)
+    default_ttl = optional(number, 86400)
+    max_ttl     = optional(number, 31536000)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.cache_policies) : can(regex("^[A-Za-z0-9_-]+$", k)) && !startswith(k, "Managed-")])
+    error_message = "cache_policies keys may contain only letters, digits, '-' and '_', and must not start with \"Managed-\"."
+  }
+}
+
 variable "tags" {
   description = "Tags added to every resource that supports them."
   type        = map(string)
@@ -74,14 +102,27 @@ variable "sites" {
       # Rewrite "/path/" and "/path" to "/path/index.html" in the viewer-request function.
       index_rewrite = optional(bool, true)
 
-      # TTLs for everything except the asset paths below.
+      # Shared policy (see var.cache_policies) for everything no cache rule matches.
+      # null = a per-site policy built from `cache` below (1.0 behaviour).
+      default_cache_policy = optional(string)
+
+      # Path-based caching rules, first match wins (CloudFront allows 25 per distribution).
+      cache_rules = optional(list(object({
+        path_pattern  = string                # e.g. "/_astro/*", "/scssleon/_astro/*"
+        cache_policy  = string                # var.cache_policies key, built-in preset or "Managed-*"
+        index_rewrite = optional(bool, false) # run the /path -> /path/index.html function here too
+        compress      = optional(bool, true)
+      })), [])
+
+      # TTLs for everything except the asset paths below (used when default_cache_policy is null).
       cache = optional(object({
         min_ttl     = optional(number, 3600)
         default_ttl = optional(number, 3600)
         max_ttl     = optional(number, 86400)
       }), {})
 
-      # Fingerprinted build assets (Astro emits "/_astro/*" by default).
+      # 1.0 asset caching: one per-site policy for these paths. Prefer cache_rules;
+      # set path_patterns = [] when you move to them.
       assets_cache = optional(object({
         path_patterns = optional(list(string), ["/_astro/*"])
         min_ttl       = optional(number, 3600)

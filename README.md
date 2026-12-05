@@ -255,6 +255,55 @@ allow the other sites through CORS. See [`examples/multi-site`](examples/multi-s
   </p>
 </details>
 
+## ┌ Caching rules ┐
+
+Each site can list path rules, matched top to bottom (first match wins), and pick a
+policy for everything else. Policies are **shared** across sites and created only when
+used, because AWS allows 20 custom cache policies per account by default.
+
+```hcl
+  sites = {
+    main = {
+      domain = "example.com"
+      cloudfront = {
+        default_cache_policy = "html"                       # pages: 1 day, invalidate on deploy
+        cache_rules = [
+          { path_pattern = "/_astro/*", cache_policy = "astro-assets" },   # 1 year
+        ]
+        assets_cache = { path_patterns = [] }               # 1.0 rule, replaced by cache_rules
+      }
+    }
+    docs = {
+      domain = "docs.example.com"
+      cloudfront = {
+        default_cache_policy = "html"
+        cache_rules = [
+          { path_pattern = "/_astro/*",        cache_policy = "astro-assets" },
+          { path_pattern = "/guide/_astro/*",  cache_policy = "astro-assets" }, # Astro app with base "/guide"
+          { path_pattern = "/api/*",           cache_policy = "Managed-CachingDisabled" },
+        ]
+        assets_cache = { path_patterns = [] }
+      }
+    }
+  }
+
+  # Optional: your own policies (or override the built-in ones)
+  cache_policies = {
+    images = { min_ttl = 0, default_ttl = 604800, max_ttl = 2592000 }
+  }
+```
+
+| Policy name          | TTLs (min / default / max)   | For                                         |
+|----------------------|------------------------------|---------------------------------------------|
+| `astro-assets`       | 0 / 1 year / 1 year          | hashed build files                          |
+| `html`               | 1 day / 1 day / 1 day        | pages; invalidate `/*` after each deploy    |
+| `Managed-*`          | AWS defined                  | AWS managed policies (don't use quota)      |
+| your `cache_policies` | as configured               |                                             |
+
+CloudFront TTLs only decide how long **edges** keep a file. Browsers follow the
+`Cache-Control` header set when you upload, e.g. `public, max-age=0, must-revalidate`
+for pages and `public, max-age=31536000, immutable` for `/_astro/*`.
+
 ## ┌ Inputs ┐
 
 | Name              | Description                                                                                    | Default            |
@@ -263,6 +312,7 @@ allow the other sites through CORS. See [`examples/multi-site`](examples/multi-s
 | `certificate_arn` | Existing ACM certificate (us-east-1). `null` = issue `<zone>` + `*.<zone>` (+ deeper hosts).   | `null`             |
 | `sites`           | Map of sites, see below.                                                                       | `{ main = {} }`    |
 | `tags`            | Tags for every resource (merged with per-site `tags`).                                         | `{}`               |
+| `cache_policies`  | Extra shared cache policies, see [Caching rules](#-caching-rules-).                           | `{}`               |
 
 Per-site settings (all optional):
 
@@ -277,6 +327,8 @@ Per-site settings (all optional):
 | `cloudfront.price_class`                  | `"PriceClass_200"`                            |
 | `cloudfront.origin_shield`                | `{ enabled = false, region = "eu-west-1" }`   |
 | `cloudfront.index_rewrite`                | `true` (`/about` → `/about/index.html`)       |
+| `cloudfront.default_cache_policy`         | `null` (per-site policy from `cache`)         |
+| `cloudfront.cache_rules`                  | `[]`                                          |
 | `cloudfront.cache`                        | `min 3600 / default 3600 / max 86400`         |
 | `cloudfront.assets_cache`                 | `["/_astro/*"]`, same TTLs                    |
 | `cloudfront.custom_error_responses`       | 403/404 → `/404.html` (404)                   |

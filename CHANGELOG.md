@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0]
+
+### Added
+
+- `cache_policies`: shared, named cache policies, created once per module call and only
+  when used, so sites stop using up the account quota (20 by default) one policy each.
+  Built-in presets: `astro-assets` (1 year) and `html` (1 day at the edge).
+- Per-site `cloudfront.cache_rules`: ordered path rules (`path_pattern` + policy name),
+  e.g. `/_astro/*` and `/scssleon/_astro/*`. Optional `index_rewrite` per rule.
+- Per-site `cloudfront.default_cache_policy`: use a shared policy for the default rule.
+- AWS managed policies by name: `cache_policy = "Managed-CachingOptimized"`.
+- Output `cache_policy_ids`.
+
+### Changed
+
+- The per-site default policy is only created when `default_cache_policy` is not set.
+  Nothing changes for sites that don't use the new options.
+
 ## [1.0.0]
 
 Breaking release: one module call now manages many sites. See [UPGRADING.md](UPGRADING.md).
@@ -63,6 +81,7 @@ Breaking release: one module call now manages many sites. See [UPGRADING.md](UPG
 - Readme
 - Changelog
 
-[unreleased]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.0.0...HEAD
+[unreleased]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v0.6.39...v1.0.0
 [0.0.67]: https://github.com/nulllogic/terraform-aws-website-static-cloudfront-s3/compare/v0.0.66...v0.0.67

@@ -41,6 +41,32 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  // Path-based cache rules, in the order given (first match wins)
+  dynamic "ordered_cache_behavior" {
+    for_each = each.value.cloudfront.cache_rules
+    content {
+      target_origin_id = aws_s3_bucket.this[each.key].bucket
+      path_pattern     = ordered_cache_behavior.value.path_pattern
+
+      allowed_methods = ["GET", "HEAD"]
+      cached_methods  = ["GET", "HEAD"]
+
+      cache_policy_id            = local.cache_policy_ids[ordered_cache_behavior.value.cache_policy]
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.security[each.key].id
+      viewer_protocol_policy     = "redirect-to-https"
+      compress                   = ordered_cache_behavior.value.compress
+
+      dynamic "function_association" {
+        for_each = ordered_cache_behavior.value.index_rewrite ? [aws_cloudfront_function.request_handler[each.key].arn] : []
+        content {
+          event_type   = "viewer-request"
+          function_arn = function_association.value
+        }
+      }
+    }
+  }
+
+  // 1.0 asset rule (after cache_rules)
   dynamic "ordered_cache_behavior" {
     for_each = each.value.cloudfront.assets_cache.path_patterns
     content {
@@ -59,7 +85,9 @@ resource "aws_cloudfront_distribution" "this" {
 
   default_cache_behavior {
     target_origin_id = aws_s3_bucket.this[each.key].bucket
-    cache_policy_id  = aws_cloudfront_cache_policy.default[each.key].id
+    cache_policy_id = (each.value.has_own_default_policy
+      ? aws_cloudfront_cache_policy.default[each.key].id
+    : local.cache_policy_ids[each.value.cloudfront.default_cache_policy])
 
     response_headers_policy_id = aws_cloudfront_response_headers_policy.security[each.key].id
 
@@ -114,7 +142,59 @@ resource "aws_cloudfront_distribution" "this" {
       ])
       error_message = "Every hostname of site \"${each.key}\" must be inside zone ${coalesce(var.zone_name, "-")}."
     }
+    precondition {
+      condition     = length(local.unknown_cache_policies) == 0
+      error_message = "Unknown cache policy name(s): ${join(", ", local.unknown_cache_policies)}. Use a key of var.cache_policies, \"astro-assets\", \"html\" or a \"Managed-*\" AWS policy."
+    }
+    precondition {
+      condition     = length(each.value.cloudfront.cache_rules) + length(each.value.cloudfront.assets_cache.path_patterns) <= 25
+      error_message = "Site \"${each.key}\" has more than 25 cache rules (CloudFront limit)."
+    }
+    precondition {
+      condition     = !anytrue([for r in each.value.cloudfront.cache_rules : r.index_rewrite]) || each.value.needs_function
+      error_message = "Site \"${each.key}\": cache_rules with index_rewrite need cloudfront.index_rewrite = true."
+    }
   }
+}
+
+// Shared cache policies (var.cache_policies + built-in presets), only the ones in use
+//
+resource "aws_cloudfront_cache_policy" "shared" {
+  for_each = local.shared_cache_policies
+  provider = aws.main
+
+  name    = "${local.cache_policy_prefix}_${replace(each.key, "-", "_")}"
+  comment = each.value.comment
+
+  min_ttl     = each.value.min_ttl
+  default_ttl = each.value.default_ttl
+  max_ttl     = each.value.max_ttl
+
+  parameters_in_cache_key_and_forwarded_to_origin {
+    cookies_config {
+      cookie_behavior = "none"
+    }
+
+    headers_config {
+      header_behavior = "none"
+    }
+
+    query_strings_config {
+      query_string_behavior = "none"
+    }
+
+    enable_accept_encoding_gzip   = true
+    enable_accept_encoding_brotli = true
+  }
+}
+
+// AWS managed cache policies referenced as "Managed-*"
+//
+data "aws_cloudfront_cache_policy" "managed" {
+  for_each = local.managed_cache_policies
+  provider = aws.main
+
+  name = each.key
 }
 
 // Cache policy for fingerprinted build assets
@@ -152,7 +232,7 @@ resource "aws_cloudfront_cache_policy" "assets" {
 // Cache policy for everything else
 //
 resource "aws_cloudfront_cache_policy" "default" {
-  for_each = local.sites
+  for_each = { for k, s in local.sites : k => s if s.has_own_default_policy }
   provider = aws.main
 
   name = "cache_policy_${each.value.name_base}"
